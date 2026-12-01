@@ -6063,12 +6063,12 @@
       <div class="fb-head">
         <div class="fb-head-txt">
           <div class="fb-title" id="fb-title">说说这局的感觉</div>
-          <div class="fb-sub">4 个问题 · 大约 40 秒 · 记录只存在这台设备上</div>
+          <div class="fb-sub">4 个问题 · 大约 40 秒 · 提交后发送到服务器</div>
         </div>
         <a class="fb-x" id="fb-x" href="#main-menu" aria-label="关闭问卷">×</a>
       </div>
       <div class="fb-body" id="fb-body">
-        <p class="fb-notice">为改进规则，本次会记录对局结果、手数、AI 难度和设备基本信息，仅用于内部分析，不含你的身份信息。</p>
+        <p class="fb-notice">提交后会把本局结果、手数、AI 难度和设备基本信息发送到服务器，仅用于改进规则的内部分析，不含你的身份信息。</p>
 
         <div class="fb-q">
           <div class="fb-qh">1. 规则里还有哪些地方你没弄明白？<em>可多选</em></div>
@@ -6328,8 +6328,36 @@
     return lines.join('\n');
   }
 
+  /* 反馈接口：POST JSON；成功即算提交完成，失败或 3 秒超时回落本地保存 */
+  var ENDPOINT = 'https://yifang-feedback-ixbnljryui.cn-chengdu.fcapp.run';
+
+  function renderRecord(rec, state) {
+    var saved = null;
+    if (state !== 'ok') saved = saveRecord(rec);          /* 只有没传上去才写本机 */
+    var stored = !!(saved && saved.ok);
+    if (okEl) {
+      okEl.hidden = false;
+      okEl.textContent = state === 'ok'
+        ? '已收下你的反馈'
+        : (stored ? '已收下你的反馈 · 本次未上传，已保存在本机' : '已收下你的反馈 · 本次未上传，本机也没能保存');
+    }
+    var status = state === 'ok' ? '上传状态：已上传'
+      : (stored ? '上传状态：未上传（已保存在本机）' : '上传状态：未上传（本机未能保存）');
+    if (recapPre) recapPre.textContent = fmt(rec) + '\n' + status;
+    if (rawEl) {
+      rawEl.textContent = '原始记录 JSON' +
+        (state === 'ok' ? '（已上传）：' : '（本机第 ' + ((saved && saved.n) || 0) + ' 条）：') +
+        JSON.stringify(rec);
+    }
+    if (recap) { recap.hidden = false; recap.open = true; }
+    if (recap) {
+      try { recap.scrollIntoView({ block: 'center', behavior: 'smooth' }); } catch (e) { try { recap.scrollIntoView(); } catch (e2) {} }
+    }
+  }
+
   function submit() {
     if (!consent || !consent.checked) return;   /* 没勾「我已了解并同意」不提交 */
+    if (submitBtn) { submitBtn.disabled = true; submitBtn.textContent = '提交中…'; }
     var g = gameSummary();
     var now = new Date();
     var pad = function (n) { return (n < 10 ? '0' : '') + n; };
@@ -6350,19 +6378,45 @@
       },
       answers: collect()
     };
-    var r = saveRecord(rec);
-    if (okEl) {
-      okEl.hidden = false;
-      okEl.textContent = r.ok ? '已收下你的反馈' : '已收下你的反馈 · 这台设备没能保存，本次仍可查看';
+    var settled = false, cardShown = false;
+    function showCard() {
+      if (cardShown) return;
+      cardShown = true;
+      if (thanks) thanks.classList.add('show');
     }
-    if (recapPre) recapPre.textContent = fmt(rec);
-    if (rawEl) rawEl.textContent = '原始记录 JSON（本地第 ' + (r.n || 0) + ' 条）：' + JSON.stringify(rec);
-    if (recap) { recap.hidden = false; recap.open = true; }
-    if (submitBtn) { submitBtn.disabled = true; submitBtn.textContent = '已提交'; }
-    if (recap) {
-      try { recap.scrollIntoView({ block: 'center', behavior: 'smooth' }); } catch (e) { recap.scrollIntoView(); }
+    function finish(state) {
+      if (settled) return;
+      settled = true;
+      clearTimeout(killTimer);
+      clearTimeout(graceTimer);
+      renderRecord(rec, state);
+      if (submitBtn) { submitBtn.disabled = true; submitBtn.textContent = '已提交'; }
+      showCard();
     }
-    if (thanks) thanks.classList.add('show');
+
+    var ctrl = (typeof AbortController === 'function') ? new AbortController() : null;
+    var killTimer = setTimeout(function () {
+      try { if (ctrl) ctrl.abort(); } catch (e) {}
+      finish('fail');                      /* 3 秒还没回：直接回落，不让用户干等 */
+    }, 3000);
+    var graceTimer = setTimeout(showCard, 900);   /* 网络慢时感谢卡先出来，状态随后回填 */
+
+    try {
+      if (!window.fetch) { finish('fail'); return; }
+      var opt = {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(rec)
+      };
+      if (ctrl) opt.signal = ctrl.signal;
+      fetch(ENDPOINT, opt).then(function (res) {
+        finish(res && res.ok ? 'ok' : 'fail');
+      }).catch(function () {
+        finish('fail');
+      });
+    } catch (err) {
+      finish('fail');
+    }
   }
 
   function closeThanks(e) {
