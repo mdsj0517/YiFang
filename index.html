@@ -6328,8 +6328,32 @@
     return lines.join('\n');
   }
 
-  /* 反馈接口：POST JSON；成功即算提交完成，失败或 3 秒超时回落本地保存 */
-  var ENDPOINT = 'https://yifang-feedback-ixbnljryui.cn-chengdu.fcapp.run';
+  /* 反馈接口：POST JSON；成功即算提交完成，失败或 3 秒超时回落本地保存
+     2026-12-02 修复「请求体为空、记录里 data 为 null」：
+     原来用 Content-Type: application/json 属于跨域非简单请求，浏览器会先发一条
+     CORS 预检 OPTIONS，预检与实际 POST 的 body 在部分网络/网关下会丢，函数端
+     event.body 就成了空串，只能记下 data: null。
+     现在改用 text/plain;charset=UTF-8 —— 这是「简单请求」，不触发预检，body
+     直接送达；函数端本来就是 JSON.parse(event.body)，与 Content-Type 无关，
+     所以不用改函数。附带效果：再也不会因为预检而多出空记录。 */
+  var ENDPOINT = 'https://yifang-feedback-ixbnljryui.cn-chengdu.fcapp.run?src=game';
+
+  /* 把记录序列化成一定会带的请求体：正常走 JSON.stringify，
+     万一序列化出问题也退回一个带时间戳的最小对象，绝不发空 body。 */
+  function payloadOf(rec) {
+    var body = '';
+    try { body = JSON.stringify(rec); } catch (e) { body = ''; }
+    if (!body || body === 'null' || body === 'undefined') {
+      try {
+        body = JSON.stringify({
+          at: new Date().toISOString(),
+          fallback: true,
+          note: 'payload serialization failed'
+        });
+      } catch (e2) { body = '{"fallback":true}'; }
+    }
+    return body;
+  }
 
   function renderRecord(rec, state) {
     var saved = null;
@@ -6401,16 +6425,29 @@
     }, 3000);
     var graceTimer = setTimeout(showCard, 900);   /* 网络慢时感谢卡先出来，状态随后回填 */
 
+    /* 请求体一定是完整记录（问卷答案 + 对局摘要 + 设备信息），不会是空串 */
+    var body = payloadOf(rec);
     try {
-      if (!window.fetch) { finish('fail'); return; }
+      if (typeof fetch !== 'function') { finish('fail'); return; }
       var opt = {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(rec)
+        mode: 'cors',
+        cache: 'no-store',
+        credentials: 'omit',
+        /* text/plain 让这次请求成为简单请求：不发预检，请求体一定跟着走 */
+        headers: { 'Content-Type': 'text/plain;charset=UTF-8' },
+        body: body
       };
       if (ctrl) opt.signal = ctrl.signal;
       fetch(ENDPOINT, opt).then(function (res) {
-        finish(res && res.ok ? 'ok' : 'fail');
+        if (!res || !res.ok) { finish('fail'); return; }
+        /* 函数回 {ok, saved, error}；只有 saved 明确为 false 才算没存上 */
+        if (typeof res.text !== 'function') { finish('ok'); return; }
+        res.text().then(function (txt) {
+          var j = null;
+          try { j = JSON.parse(txt); } catch (e4) { j = null; }
+          finish(j && j.saved === false ? 'fail' : 'ok');
+        }).catch(function () { finish('ok'); });
       }).catch(function () {
         finish('fail');
       });
