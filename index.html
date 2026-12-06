@@ -990,6 +990,88 @@
     .fb-modal { padding: 28px 20px; }
   }
 
+
+
+  /* ===== 手机竖屏对局布局：只调整排版，不触碰规则、AI 或音频 ===== */
+  .mobile-controls { display: contents; }
+  @media (orientation: portrait) {
+    html.yf-game-portrait, body.yf-game-portrait {
+      height: 100%;
+      overflow: hidden;
+    }
+    #game-wrap.show,
+    #game-wrap.show.split {
+      display: flex;
+      flex-direction: column;
+      flex-wrap: nowrap;
+      align-items: stretch;
+      justify-content: flex-start;
+      gap: 6px;
+      width: 100%;
+      height: var(--yf-vh, 100dvh);
+      min-height: 0;
+      max-height: var(--yf-vh, 100dvh);
+      margin: 0 auto;
+      padding: calc(8px + env(safe-area-inset-top)) 12px calc(8px + env(safe-area-inset-bottom));
+      overflow: hidden;
+      overscroll-behavior: none;
+    }
+    #game-wrap.show > header { order: 1; flex: 0 0 auto; }
+    #game-wrap.show > .rotate-hint { order: 2; flex: 0 0 auto; }
+    #game-wrap.show > .panel { order: 3; position: relative; top: auto; flex: 0 0 auto; margin: 0; }
+    #game-wrap.show > #pvp-top { order: 4; flex: 0 0 auto; }
+    #game-wrap.show > .boardwrap {
+      order: 5;
+      flex: 0 0 var(--yf-board-size, min(100%, 42vh));
+      width: var(--yf-board-size, min(100%, 42vh));
+      height: var(--yf-board-size, min(100%, 42vh));
+      max-width: 100%;
+      align-self: center;
+      min-height: 0;
+    }
+    #game-wrap.show > .boardwrap .board,
+    #game-wrap.show > .boardwrap .board svg {
+      width: 100%;
+      height: 100%;
+    }
+    #game-wrap.show > .clockbar { order: 6; flex: 0 0 auto; margin: 0; }
+    #game-wrap.show > .mobile-controls > .clockbar {
+      display: flex;
+      order: 0;
+      flex: 0 0 auto;
+      margin: 0 0 8px;
+    }
+    #game-wrap.show > .mobile-controls {
+      order: 7;
+      display: block;
+      flex: 0 0 var(--yf-bottom-size, 25vh);
+      width: 100%;
+      min-height: 0;
+      max-height: var(--yf-bottom-size, 25vh);
+      overflow-x: hidden;
+      overflow-y: auto;
+      -webkit-overflow-scrolling: touch;
+      overscroll-behavior-y: contain;
+      touch-action: pan-y;
+      padding: 0 1px 8px;
+      scrollbar-width: thin;
+    }
+    #game-wrap.show > .mobile-controls .log {
+      max-height: none;
+      overflow: visible;
+      margin-top: 0;
+    }
+    #game-wrap.show > .mobile-controls .levelbar { margin-top: 8px; }
+    #game-wrap.show > .mobile-controls .btns { margin-bottom: 4px; }
+    #game-wrap.show.split .panel,
+    #game-wrap.show.split .clockbar,
+    #game-wrap.show.split .levelbar,
+    #game-wrap.show.split .thinkbar,
+    #game-wrap.show.split .rotate-hint { display: none; }
+    #game-wrap.show.split > .pvp-side.top { display: flex; }
+    #game-wrap.show.split > .boardwrap { flex: 0 0 var(--yf-board-size, min(100%, 42vh)); }
+    #game-wrap.show.split > .mobile-controls > .pvp-side.bottom { display: flex; }
+  }
 </style>
 </head>
 <script>
@@ -1288,7 +1370,8 @@
     <div class="toast" id="toast"></div>
   </div>
 
-  <!-- 双人同屏 · 下方玩家面板 -->
+    <div class="mobile-controls" id="mobile-controls">
+<!-- 双人同屏 · 下方玩家面板 -->
   <section class="pvp-side bottom" id="pvp-bottom" aria-label="下方玩家操作区">
     <div class="pv-head">
       <span class="dot c1" data-pv="dot"></span>
@@ -1311,6 +1394,7 @@
     <button class="btn secondary" id="btn-spend" style="display:none">耗方换吃子</button>
     <button class="btn secondary" id="undo" disabled title="悔棋：退回到你上一次该走的回合">悔棋</button>
     <button class="btn" id="restart">重新开始</button>
+  </div>
   </div>
 </div>
 
@@ -6689,6 +6773,108 @@
   if (opener) opener.addEventListener('click', open);
   /* 打开时若浏览器把 #fb-modal 写进了地址栏（无脚本兜底路径），同样锁住背景滚动 */
   if (location.hash === '#fb-modal') document.body.classList.add('fb-lock');
+})();
+</script>
+
+
+
+<script>
+/* 手机竖屏布局尺寸同步：使用 iframe 自身 innerHeight；不参与游戏状态或音频流程。 */
+(function () {
+  'use strict';
+  var wrap = document.getElementById('game-wrap');
+  if (!wrap) return;
+  var root = document.documentElement;
+  var mobileControls = document.getElementById('mobile-controls');
+  var clockbar = document.getElementById('clockbar');
+  var clockParent = clockbar ? clockbar.parentNode : null;
+  var clockNext = clockbar ? clockbar.nextSibling : null;
+  var pending = false;
+  var ro = null;
+
+  function placeClockInPortrait(yes) {
+    if (!clockbar || !mobileControls || !clockParent) return;
+    if (yes && clockbar.parentNode !== mobileControls) {
+      mobileControls.insertBefore(clockbar, mobileControls.firstChild);
+    } else if (!yes && clockbar.parentNode === mobileControls) {
+      clockParent.insertBefore(clockbar, clockNext && clockNext.parentNode === clockParent ? clockNext : null);
+    }
+  }
+
+  function isPortrait() {
+    return !!(window.matchMedia && window.matchMedia('(orientation: portrait)').matches);
+  }
+  function visibleHeight(el) {
+    if (!el) return 0;
+    var cs = window.getComputedStyle(el);
+    return cs.display === 'none' ? 0 : el.getBoundingClientRect().height;
+  }
+  function update() {
+    pending = false;
+    var portrait = isPortrait() && wrap.classList.contains('show');
+    placeClockInPortrait(portrait);
+    if (!portrait) {
+      root.classList.remove('yf-game-portrait');
+      document.body.classList.remove('yf-game-portrait');
+      wrap.style.removeProperty('--yf-vh');
+      wrap.style.removeProperty('--yf-board-size');
+      wrap.style.removeProperty('--yf-bottom-size');
+      return;
+    }
+
+    var vh = Math.max(240, Math.round(window.innerHeight || document.documentElement.clientHeight || 640));
+    wrap.style.setProperty('--yf-vh', vh + 'px');
+    root.classList.add('yf-game-portrait');
+    document.body.classList.add('yf-game-portrait');
+
+    var cs = window.getComputedStyle(wrap);
+    var padTop = parseFloat(cs.paddingTop) || 0;
+    var padBottom = parseFloat(cs.paddingBottom) || 0;
+    var padLeft = parseFloat(cs.paddingLeft) || 0;
+    var padRight = parseFloat(cs.paddingRight) || 0;
+    var width = Math.max(120, wrap.clientWidth - padLeft - padRight);
+    var bottomSize = Math.max(132, Math.min(280, Math.round(vh * 0.25)));
+    wrap.style.setProperty('--yf-bottom-size', bottomSize + 'px');
+
+    var topEls = [
+      wrap.querySelector('header'),
+      wrap.querySelector('.rotate-hint'),
+      wrap.querySelector('.panel'),
+      wrap.querySelector('#pvp-top')
+    ];
+    var topHeight = 0, visibleCount = 0, i, n;
+    for (i = 0; i < topEls.length; i++) {
+      n = visibleHeight(topEls[i]);
+      if (n > 0) { topHeight += n; visibleCount++; }
+    }
+    /* 计时器已移入独立滚动区，棋盘高度只扣除顶部区与整个底部滚动区。 */
+    var gaps = Math.max(0, visibleCount + 1) * 6;
+    var availableHeight = vh - padTop - padBottom - topHeight - bottomSize - gaps;
+    var boardSize = Math.floor(Math.min(width, availableHeight));
+    boardSize = Math.max(112, boardSize);
+    wrap.style.setProperty('--yf-board-size', boardSize + 'px');
+  }
+  function schedule() {
+    if (pending) return;
+    pending = true;
+    if (window.requestAnimationFrame) window.requestAnimationFrame(update);
+    else window.setTimeout(update, 16);
+  }
+
+  if (window.ResizeObserver) {
+    ro = new ResizeObserver(schedule);
+    ['header', '.panel', '#pvp-top'].forEach(function (sel) {
+      var el = wrap.querySelector(':scope > ' + sel);
+      if (el) ro.observe(el);
+    });
+  }
+  if (window.MutationObserver) {
+    new MutationObserver(schedule).observe(wrap, { attributes: true, attributeFilter: ['class'] });
+  }
+  window.addEventListener('resize', schedule, { passive: true });
+  window.addEventListener('orientationchange', schedule, { passive: true });
+  if (window.visualViewport) window.visualViewport.addEventListener('resize', schedule, { passive: true });
+  schedule();
 })();
 </script>
 
